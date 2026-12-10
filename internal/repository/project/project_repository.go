@@ -26,6 +26,8 @@ type ProjectRepository interface {
 	ListApplications(projectID uuid.UUID) ([]model.ProjectApplication, error)
 	UpdateApplication(app *model.ProjectApplication) error
 	AddMember(member *model.ProjectMember) error
+	CreateCollaborationGroup(projectID uuid.UUID, topicID *uuid.UUID, memberIDs []uuid.UUID, title string) (*model.GroupChat, error)
+	AddGroupMemberForProject(projectID, userID uuid.UUID) error
 	ListMembers(projectID uuid.UUID) ([]model.ProjectMember, error)
 	GetMember(projectID, userID uuid.UUID) (*model.ProjectMember, error)
 	CreateMilestone(milestone *model.ProjectMilestone) error
@@ -57,6 +59,7 @@ func (r *pgProjectRepository) Create(p *model.Project) error {
 func (r *pgProjectRepository) GetByID(id uuid.UUID) (*model.Project, error) {
 	var p model.Project
 	err := r.db.Preload("Owner").
+		Preload("GroupChat").
 		Preload("Members.User").
 		Preload("Milestones").
 		Where("id = ?", id).First(&p).Error
@@ -73,7 +76,7 @@ func (r *pgProjectRepository) List(search, status, category string, page, limit 
 	var projects []model.Project
 	var total int64
 
-	query := r.db.Model(&model.Project{}).Preload("Owner")
+	query := r.db.Model(&model.Project{}).Preload("Owner").Preload("GroupChat").Preload("Members.User")
 
 	if status != "" {
 		query = query.Where("projects.status = ?", status)
@@ -154,6 +157,31 @@ func (r *pgProjectRepository) UpdateApplication(app *model.ProjectApplication) e
 
 func (r *pgProjectRepository) AddMember(member *model.ProjectMember) error {
 	return r.db.Create(member).Error
+}
+
+func (r *pgProjectRepository) CreateCollaborationGroup(projectID uuid.UUID, topicID *uuid.UUID, memberIDs []uuid.UUID, title string) (*model.GroupChat, error) {
+	var chat model.GroupChat
+	err := r.db.Transaction(func(tx *gorm.DB) error {
+		chat = model.GroupChat{ProjectID: &projectID, TopicID: topicID, Title: title, Badge: "Collaboration Group"}
+		if err := tx.Create(&chat).Error; err != nil {
+			return err
+		}
+		for _, userID := range memberIDs {
+			if err := tx.Create(&model.GroupChatMember{GroupChatID: chat.ID, UserID: userID, Role: "Collaboration Partner"}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	return &chat, err
+}
+
+func (r *pgProjectRepository) AddGroupMemberForProject(projectID, userID uuid.UUID) error {
+	var chat model.GroupChat
+	if err := r.db.Where("project_id = ?", projectID).First(&chat).Error; err != nil {
+		return err
+	}
+	return r.db.Where("group_chat_id = ? AND user_id = ?", chat.ID, userID).FirstOrCreate(&model.GroupChatMember{GroupChatID: chat.ID, UserID: userID, Role: "Collaboration Partner"}).Error
 }
 
 func (r *pgProjectRepository) ListMembers(projectID uuid.UUID) ([]model.ProjectMember, error) {
@@ -379,10 +407,11 @@ func (r *pgProjectRepository) ApproveCollabRequest(requestID, initiatorID uuid.U
 		var memberApplicant model.ProjectMember
 		if err := tx.Where("project_id = ? AND user_id = ?", proj.ID, collabReq.ApplicantID).First(&memberApplicant).Error; err != nil {
 			if err := tx.Create(&model.ProjectMember{
-				ProjectID: proj.ID,
-				UserID:    collabReq.ApplicantID,
-				Role:      "Collaboration Partner",
-				Status:    "active",
+				ProjectID:    proj.ID,
+				UserID:       collabReq.ApplicantID,
+				Role:         "Collaboration Partner",
+				Contribution: collabReq.ProposedContribution,
+				Status:       "active",
 			}).Error; err != nil {
 				return fmt.Errorf("failed to add collaboration applicant: %w", err)
 			}

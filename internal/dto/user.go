@@ -1,6 +1,7 @@
 package dto
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -30,6 +31,15 @@ type UserResponse struct {
 	OnboardingCompleted bool      `json:"onboarding_completed"`
 	CreatedAt           time.Time `json:"created_at"`
 }
+
+func (u UserResponse) MarshalJSON() ([]byte, error) {
+	type alias UserResponse
+	return json.Marshal(struct {
+		alias
+		AvatarURLSnake string `json:"avatar_url"`
+	}{alias: alias(u), AvatarURLSnake: u.AvatarURL})
+}
+
 type UserProfileStatsResponse struct {
 	UserResponse
 	Stats ProfileStats `json:"stats"`
@@ -56,6 +66,14 @@ type UserStatsResponse struct {
 	ViewCount       int64 `json:"view_count"`
 }
 
+func (u UserStatsResponse) MarshalJSON() ([]byte, error) {
+	type alias UserStatsResponse
+	return json.Marshal(struct {
+		alias
+		DiscussionsCount int64 `json:"discussions_count"`
+	}{alias: alias(u), DiscussionsCount: u.DiscussionCount})
+}
+
 type ToggleFollowResponse struct {
 	Message      string    `json:"message"`
 	IsFollowing  bool      `json:"isFollowing"`
@@ -70,6 +88,14 @@ type FollowUserItemResponse struct {
 	AvatarURL   string    `json:"avatarUrl"`
 	AvatarUrl   string    `json:"-"`
 	IsFollowing bool      `json:"isFollowing,omitempty"`
+}
+
+func (u FollowUserItemResponse) MarshalJSON() ([]byte, error) {
+	type alias FollowUserItemResponse
+	return json.Marshal(struct {
+		alias
+		AvatarURLSnake string `json:"avatar_url"`
+	}{alias: alias(u), AvatarURLSnake: u.AvatarURL})
 }
 
 type UpdateProfileRequest struct {

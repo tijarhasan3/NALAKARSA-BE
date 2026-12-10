@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type UserRepository interface {
@@ -18,6 +19,8 @@ type UserRepository interface {
 	GetByID(id uuid.UUID) (*model.User, error)
 	SetEmailVerification(userID uuid.UUID, codeHash string, expiresAt time.Time) error
 	MarkEmailVerified(userID uuid.UUID) error
+	SetPasswordResetToken(userID uuid.UUID, tokenHash string, expiresAt time.Time) error
+	ConsumePasswordResetToken(userID uuid.UUID, tokenHash string) error
 	UpdateProfile(u *model.User) error
 	UpdateAvatar(userID uuid.UUID, avatarURL string) error
 	IncrementViewCount(userID uuid.UUID) error
@@ -30,6 +33,8 @@ type UserRepository interface {
 	DeleteOldestRefreshTokensByUser(userID uuid.UUID, keepLatest int) error
 	CountDiscussions(userID uuid.UUID) (int64, error)
 	ToggleFollow(followerID, followingID uuid.UUID) (bool, error)
+	Follow(followerID, followingID uuid.UUID) error
+	Unfollow(followerID, followingID uuid.UUID) error
 	IsFollowing(followerID, followingID uuid.UUID) (bool, error)
 	GetFollowers(userID uuid.UUID, page, limit int) ([]model.User, int64, error)
 	GetFollowing(userID uuid.UUID, page, limit int) ([]model.User, int64, error)
@@ -95,6 +100,26 @@ func (r *pgUserRepository) MarkEmailVerified(userID uuid.UUID) error {
 		"email_verification_code_hash":  "",
 		"email_verification_expires_at": nil,
 	}).Error
+}
+
+func (r *pgUserRepository) SetPasswordResetToken(userID uuid.UUID, tokenHash string, expiresAt time.Time) error {
+	return r.db.Model(&model.User{}).Where("id = ?", userID).Updates(map[string]interface{}{
+		"password_reset_token_hash":       tokenHash,
+		"password_reset_token_expires_at": expiresAt,
+	}).Error
+}
+
+func (r *pgUserRepository) ConsumePasswordResetToken(userID uuid.UUID, tokenHash string) error {
+	result := r.db.Model(&model.User{}).
+		Where("id = ? AND password_reset_token_hash = ? AND password_reset_token_expires_at > ?", userID, tokenHash, time.Now()).
+		Updates(map[string]interface{}{"password_reset_token_hash": "", "password_reset_token_expires_at": nil})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return errors.New("invalid or expired password reset token")
+	}
+	return nil
 }
 
 func (r *pgUserRepository) GetByIDOrIdentifier(identifier string) (*model.User, error) {
@@ -278,6 +303,17 @@ func (r *pgUserRepository) ToggleFollow(followerID, followingID uuid.UUID) (bool
 		return false, deleteErr
 	}
 	return false, nil
+}
+
+func (r *pgUserRepository) Follow(followerID, followingID uuid.UUID) error {
+	return r.db.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.UserFollower{
+		FollowerID:  followerID,
+		FollowingID: followingID,
+	}).Error
+}
+
+func (r *pgUserRepository) Unfollow(followerID, followingID uuid.UUID) error {
+	return r.db.Where("follower_id = ? AND following_id = ?", followerID, followingID).Delete(&model.UserFollower{}).Error
 }
 
 func (r *pgUserRepository) IsFollowing(followerID, followingID uuid.UUID) (bool, error) {

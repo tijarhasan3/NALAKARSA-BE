@@ -28,11 +28,17 @@ type ConversationService interface {
 	SendMessage(userID uuid.UUID, conversationID uuid.UUID, req dto.SendMessageRequest) (*dto.MessageResponse, error)
 	UploadAttachment(userID uuid.UUID, conversationID uuid.UUID, file *multipart.FileHeader) (*dto.AttachmentUploadResponse, error)
 	MarkRead(userID uuid.UUID, conversationID uuid.UUID) error
+	DeleteConversation(userID, conversationID uuid.UUID) error
 	ListGroupChats(userID uuid.UUID) ([]dto.GroupChatResponse, error)
 	ListGroupMessages(userID uuid.UUID, groupChatID uuid.UUID, page, limit int) ([]dto.GroupMessageResponse, int64, error)
 	SendGroupMessage(userID uuid.UUID, groupChatID uuid.UUID, req dto.SendGroupMessageRequest) (*dto.GroupMessageResponse, error)
 	UploadGroupAttachment(userID uuid.UUID, groupChatID uuid.UUID, file *multipart.FileHeader) (*dto.AttachmentUploadResponse, error)
 	DeleteMessage(userID uuid.UUID, messageID uuid.UUID) error
+	UpdateGroupChat(userID, groupChatID uuid.UUID, req dto.UpdateGroupChatRequest) error
+	AddGroupMembers(userID, groupChatID uuid.UUID, req dto.GroupMembersRequest) error
+	RemoveGroupMember(userID, groupChatID, memberID uuid.UUID) error
+	UpdateGroupMemberRole(userID, groupChatID, memberID uuid.UUID, req dto.GroupRoleRequest) error
+	LeaveGroup(userID, groupChatID uuid.UUID) error
 }
 
 type conversationService struct {
@@ -235,6 +241,12 @@ func (s *conversationService) SendMessage(userID uuid.UUID, conversationID uuid.
 		}
 	}
 
+	if strings.TrimSpace(req.AttachmentPath) == "" {
+		req.AttachmentPath = strings.TrimSpace(req.AttachmentURL)
+		if req.AttachmentPath == "" {
+			req.AttachmentPath = strings.TrimSpace(req.FileURL)
+		}
+	}
 	text := req.Text
 	if text == "" {
 		text = req.Body // fallback
@@ -242,7 +254,8 @@ func (s *conversationService) SendMessage(userID uuid.UUID, conversationID uuid.
 	if strings.TrimSpace(text) == "" && strings.TrimSpace(req.AttachmentPath) == "" {
 		return nil, errors.New("message text or attachment is required")
 	}
-	if req.AttachmentPath != "" {
+	req.AttachmentMimeType, req.AttachmentType = dto.NormalizeAttachmentMetadata(req.AttachmentMimeType, req.AttachmentType)
+	if req.AttachmentPath != "" && !strings.HasPrefix(req.AttachmentPath, "http://") && !strings.HasPrefix(req.AttachmentPath, "https://") {
 		prefix := fmt.Sprintf("conversations/%s/pending/", conversationID)
 		if !strings.HasPrefix(req.AttachmentPath, prefix) {
 			return nil, errors.New("attachment does not belong to this conversation")
@@ -309,6 +322,9 @@ func (s *conversationService) UploadAttachment(userID uuid.UUID, conversationID 
 }
 
 func (s *conversationService) signedURL(path string) string {
+	if strings.HasPrefix(path, "http://") || strings.HasPrefix(path, "https://") {
+		return path
+	}
 	url, err := utils.CreateChatSignedURL(path, s.cfg)
 	if err != nil {
 		return ""
@@ -340,6 +356,88 @@ func (s *conversationService) MarkRead(userID uuid.UUID, conversationID uuid.UUI
 	}
 
 	return s.convRepo.UpdateLastRead(conversationID, userID, messages[0].ID)
+}
+
+func (s *conversationService) DeleteConversation(userID, conversationID uuid.UUID) error {
+	member, err := s.convRepo.GetMember(conversationID, userID)
+	if err != nil {
+		return err
+	}
+	if member == nil {
+		return errors.New("not a member of this conversation")
+	}
+	return s.convRepo.DeleteConversationMember(conversationID, userID)
+}
+
+func (s *conversationService) groupOwner(userID, groupChatID uuid.UUID) (*model.GroupChat, error) {
+	gc, err := s.convRepo.GetGroupChatByID(groupChatID)
+	if err != nil {
+		return nil, err
+	}
+	if gc == nil {
+		return nil, errors.New("group chat not found")
+	}
+	if gc.Project == nil || gc.Project.OwnerID != userID {
+		return nil, errors.New("only the project owner can manage this group chat")
+	}
+	return gc, nil
+}
+
+func (s *conversationService) UpdateGroupChat(userID, groupChatID uuid.UUID, req dto.UpdateGroupChatRequest) error {
+	gc, err := s.groupOwner(userID, groupChatID)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(req.Title) != "" {
+		gc.Title = strings.TrimSpace(req.Title)
+	}
+	if req.Description != "" {
+		gc.Description = req.Description
+	}
+	return s.convRepo.UpdateGroupChat(gc)
+}
+
+func (s *conversationService) AddGroupMembers(userID, groupChatID uuid.UUID, req dto.GroupMembersRequest) error {
+	if _, err := s.groupOwner(userID, groupChatID); err != nil {
+		return err
+	}
+	for _, memberID := range req.MemberIDs {
+		if memberID == uuid.Nil {
+			continue
+		}
+		if err := s.convRepo.AddGroupMember(&model.GroupChatMember{GroupChatID: groupChatID, UserID: memberID, Role: "Collaboration Partner"}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *conversationService) RemoveGroupMember(userID, groupChatID, memberID uuid.UUID) error {
+	if _, err := s.groupOwner(userID, groupChatID); err != nil {
+		return err
+	}
+	if userID == memberID {
+		return errors.New("group owner cannot remove itself; use leave only as a member")
+	}
+	return s.convRepo.RemoveGroupMember(groupChatID, memberID)
+}
+
+func (s *conversationService) UpdateGroupMemberRole(userID, groupChatID, memberID uuid.UUID, req dto.GroupRoleRequest) error {
+	if _, err := s.groupOwner(userID, groupChatID); err != nil {
+		return err
+	}
+	return s.convRepo.UpdateGroupMemberRole(groupChatID, memberID, strings.TrimSpace(req.Role))
+}
+
+func (s *conversationService) LeaveGroup(userID, groupChatID uuid.UUID) error {
+	gc, err := s.convRepo.GetGroupChatByID(groupChatID)
+	if err != nil {
+		return err
+	}
+	if gc == nil {
+		return errors.New("group chat not found")
+	}
+	return s.convRepo.RemoveGroupMember(gc.ID, userID)
 }
 
 func (s *conversationService) buildConversationResponse(conv *model.Conversation, currentUserID uuid.UUID) (*dto.ConversationResponse, error) {
@@ -383,13 +481,13 @@ func (s *conversationService) notifyConversationMembers(conversationID, senderID
 		return
 	}
 	sender, _ := s.userRepo.GetByID(senderID)
-	senderName := "Pesan baru"
+	senderName := "New message"
 	if sender != nil && sender.FullName != "" {
 		senderName = sender.FullName
 	}
 	payload, _ := json.Marshal(map[string]string{
-		"title":   "Pesan baru",
-		"message": fmt.Sprintf("%s mengirim pesan baru", senderName),
+		"title":   "New message",
+		"message": fmt.Sprintf("%s sent you a new message", senderName),
 		"preview": message.Body,
 	})
 	for _, member := range conversation.Members {
@@ -526,9 +624,21 @@ func (s *conversationService) ListGroupMessages(userID uuid.UUID, groupChatID uu
 }
 
 func (s *conversationService) SendGroupMessage(userID uuid.UUID, groupChatID uuid.UUID, req dto.SendGroupMessageRequest) (*dto.GroupMessageResponse, error) {
+	if strings.TrimSpace(req.AttachmentPath) == "" {
+		req.AttachmentPath = strings.TrimSpace(req.AttachmentURL)
+		if req.AttachmentPath == "" {
+			req.AttachmentPath = strings.TrimSpace(req.FileURL)
+		}
+	}
 	content := strings.TrimSpace(req.Content)
 	if content == "" {
 		content = strings.TrimSpace(req.Text)
+	}
+	if content == "" {
+		content = strings.TrimSpace(req.Message)
+	}
+	if content == "" {
+		content = strings.TrimSpace(req.Body)
 	}
 	if content == "" && strings.TrimSpace(req.AttachmentPath) == "" {
 		return nil, errors.New("message content is required")
@@ -549,6 +659,9 @@ func (s *conversationService) SendGroupMessage(userID uuid.UUID, groupChatID uui
 	if !isMember {
 		return nil, errors.New("unauthorized to send messages to this group chat")
 	}
+	if gc.Project != nil && strings.EqualFold(strings.TrimSpace(gc.Project.Status), "COMPLETED") {
+		return nil, errors.New("completed project collaboration chat is read-only")
+	}
 	if clientID := strings.TrimSpace(req.ClientMessageID); clientID != "" {
 		existing, lookupErr := s.convRepo.GetGroupMessageByClientID(gc.ID, userID, clientID)
 		if lookupErr != nil {
@@ -558,12 +671,13 @@ func (s *conversationService) SendGroupMessage(userID uuid.UUID, groupChatID uui
 			return &dto.GroupMessageResponse{ID: existing.ID, ClientMessageID: existing.ClientMessageID, GroupChatID: existing.GroupChatID, SenderID: existing.SenderID, Content: existing.Content, CreatedAt: existing.CreatedAt}, nil
 		}
 	}
-	if req.AttachmentPath != "" {
+	if req.AttachmentPath != "" && !strings.HasPrefix(req.AttachmentPath, "http://") && !strings.HasPrefix(req.AttachmentPath, "https://") {
 		prefix := fmt.Sprintf("conversations/%s/pending/", gc.ID)
 		if !strings.HasPrefix(req.AttachmentPath, prefix) {
 			return nil, errors.New("attachment does not belong to this group chat")
 		}
 	}
+	req.AttachmentMimeType, req.AttachmentType = dto.NormalizeAttachmentMetadata(req.AttachmentMimeType, req.AttachmentType)
 
 	sender, err := s.userRepo.GetByID(userID)
 	if err != nil || sender == nil {
@@ -615,15 +729,15 @@ func (s *conversationService) notifyGroupMembers(groupChat *model.GroupChat, sen
 	if s.notifRepo == nil || groupChat == nil {
 		return
 	}
-	senderName := "Pesan baru"
+	senderName := "New message"
 	if message.Sender != nil && message.Sender.FullName != "" {
 		senderName = message.Sender.FullName
 	} else if sender, _ := s.userRepo.GetByID(senderID); sender != nil && sender.FullName != "" {
 		senderName = sender.FullName
 	}
 	payload, _ := json.Marshal(map[string]string{
-		"title":   "Pesan grup baru",
-		"message": fmt.Sprintf("%s mengirim pesan baru di %s", senderName, groupChat.Title),
+		"title":   "New group message",
+		"message": fmt.Sprintf("%s sent a new message in %s", senderName, groupChat.Title),
 		"preview": message.Content,
 	})
 	for _, member := range groupChat.Members {
@@ -658,6 +772,9 @@ func (s *conversationService) UploadGroupAttachment(userID uuid.UUID, groupChatI
 	}
 	if !isMember {
 		return nil, errors.New("unauthorized to upload attachment to this group chat")
+	}
+	if gc.Project != nil && strings.EqualFold(strings.TrimSpace(gc.Project.Status), "COMPLETED") {
+		return nil, errors.New("completed project collaboration chat is read-only")
 	}
 
 	path, err := utils.UploadChatAttachment(gc.ID, file, s.cfg)

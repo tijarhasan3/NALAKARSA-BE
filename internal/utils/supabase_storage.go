@@ -171,13 +171,11 @@ func UploadAssetToSupabase(userID uuid.UUID, category string, fileHeader *multip
 	if cfg.SupabaseURL == "" || cfg.SupabaseServiceRoleKey == "" || cfg.SupabaseAssetBucket == "" {
 		return "", "", errors.New("supabase asset storage is not configured")
 	}
-	category = strings.Trim(strings.TrimSpace(category), "/")
-	if category == "" {
-		category = "general"
+	normalizedCategory, err := normalizeAssetCategory(category)
+	if err != nil {
+		return "", "", err
 	}
-	if strings.Contains(category, "..") || strings.ContainsAny(category, `\\`) {
-		return "", "", errors.New("invalid asset category")
-	}
+	category = normalizedCategory
 	if cfg.SupabaseAssetMaxFileSize > 0 && fileHeader.Size > cfg.SupabaseAssetMaxFileSize {
 		return "", "", errors.New("asset file size exceeds the maximum limit")
 	}
@@ -211,11 +209,29 @@ func UploadAssetToSupabase(userID uuid.UUID, category string, fileHeader *multip
 		body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 		return "", "", fmt.Errorf("supabase asset upload error (%d): %s", resp.StatusCode, bytes.TrimSpace(body))
 	}
-	signedURL, err := CreateSignedURL(objectPath, cfg.SupabaseAssetBucket, cfg)
-	if err != nil {
-		return objectPath, "", err
+	publicURL := NormalizeSupabasePublicURL(objectPath, cfg.SupabaseAssetBucket, cfg)
+	return objectPath, publicURL, nil
+}
+
+func normalizeAssetCategory(category string) (string, error) {
+	category = strings.ToLower(strings.Trim(strings.TrimSpace(category), "/"))
+	switch category {
+	case "":
+		return "general", nil
+	case "discussion", "discussions":
+		return "discussion", nil
+	case "avatar", "avatars":
+		return "avatars", nil
+	case "chat", "general":
+		return category, nil
+	default:
+		return "", errors.New("unsupported asset category; use discussion, chat, avatars, or general")
 	}
-	return objectPath, signedURL, nil
+}
+
+// NormalizeAssetCategoryForRequest validates and normalizes the public asset API category.
+func NormalizeAssetCategoryForRequest(category string) (string, error) {
+	return normalizeAssetCategory(category)
 }
 
 func CreateSignedURL(path, bucket string, cfg *config.Config) (string, error) {
@@ -254,10 +270,12 @@ func isAllowedAssetType(contentType string) bool {
 	allowed := map[string]bool{
 		"image/jpeg": true, "image/jpg": true, "image/png": true, "image/webp": true,
 		"application/pdf": true, "application/msword": true,
-		"application/vnd.openxmlformats-officedocument.wordprocessingml.document":   true,
+		"application/vnd.openxmlformats-officedocument.wordprocessingml.document": true,
+		"application/vnd.ms-excel": true,
+		"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet":         true,
 		"application/vnd.ms-powerpoint":                                             true,
 		"application/vnd.openxmlformats-officedocument.presentationml.presentation": true,
-		"text/plain": true,
+		"text/plain": true, "text/csv": true, "application/zip": true, "application/x-zip-compressed": true,
 	}
 	return allowed[strings.ToLower(strings.TrimSpace(contentType))]
 }
@@ -354,7 +372,8 @@ func UploadChatAttachment(conversationID uuid.UUID, fileHeader *multipart.FileHe
 }
 
 func UploadAvatarToSupabase(userID uuid.UUID, fileHeader *multipart.FileHeader, cfg *config.Config) (string, error) {
-	if cfg.SupabaseURL == "" || cfg.SupabaseServiceRoleKey == "" || cfg.SupabaseStorageBucket == "" {
+	bucket := supabaseAssetBucket(cfg)
+	if cfg.SupabaseURL == "" || cfg.SupabaseServiceRoleKey == "" || bucket == "" {
 		return "", errors.New("supabase storage configuration (URL, service role key, or storage bucket) is not configured")
 	}
 
@@ -368,10 +387,10 @@ func UploadAvatarToSupabase(userID uuid.UUID, fileHeader *multipart.FileHeader, 
 	if ext == ".jpeg" {
 		ext = ".jpg"
 	}
-	objectPath := fmt.Sprintf("%s%s", userID.String(), ext)
+	objectPath := fmt.Sprintf("users/%s/avatars/%s%s", userID.String(), userID.String(), ext)
 
 	baseURL := strings.TrimRight(cfg.SupabaseURL, "/")
-	uploadURL := fmt.Sprintf("%s/storage/v1/object/%s/%s", baseURL, cfg.SupabaseStorageBucket, objectPath)
+	uploadURL := fmt.Sprintf("%s/storage/v1/object/%s/%s", baseURL, bucket, objectPath)
 
 	parsedUploadURL, err := url.Parse(uploadURL)
 	if err != nil {
@@ -420,12 +439,23 @@ func UploadAvatarToSupabase(userID uuid.UUID, fileHeader *multipart.FileHeader, 
 		}
 	}
 
-	publicURL := fmt.Sprintf("%s/storage/v1/object/public/%s/%s", baseURL, cfg.SupabaseStorageBucket, objectPath)
+	publicURL := fmt.Sprintf("%s/storage/v1/object/public/%s/%s", baseURL, bucket, objectPath)
 	return publicURL, nil
 }
 
+func supabaseAssetBucket(cfg *config.Config) string {
+	if cfg == nil {
+		return ""
+	}
+	if strings.TrimSpace(cfg.SupabaseAssetBucket) != "" {
+		return strings.TrimSpace(cfg.SupabaseAssetBucket)
+	}
+	return strings.TrimSpace(cfg.SupabaseStorageBucket)
+}
+
 func CleanupOtherAvatarVariants(userID uuid.UUID, keepURL string, cfg *config.Config) error {
-	if cfg.SupabaseURL == "" || cfg.SupabaseServiceRoleKey == "" || cfg.SupabaseStorageBucket == "" {
+	bucket := supabaseAssetBucket(cfg)
+	if cfg.SupabaseURL == "" || cfg.SupabaseServiceRoleKey == "" || bucket == "" {
 		return errors.New("supabase storage configuration (URL, service role key, or storage bucket) is not configured")
 	}
 
@@ -439,7 +469,10 @@ func CleanupOtherAvatarVariants(userID uuid.UUID, keepURL string, cfg *config.Co
 	var paths []string
 	for _, ext := range []string{".jpg", ".jpeg", ".png"} {
 		if ext != currentExt {
-			paths = append(paths, fmt.Sprintf("%s%s", userID.String(), ext))
+			paths = append(paths,
+				fmt.Sprintf("users/%s/avatars/%s%s", userID.String(), userID.String(), ext),
+				fmt.Sprintf("%s%s", userID.String(), ext),
+			)
 		}
 	}
 	if len(paths) == 0 {
@@ -454,7 +487,7 @@ func CleanupOtherAvatarVariants(userID uuid.UUID, keepURL string, cfg *config.Co
 		return fmt.Errorf("failed to encode delete request: %w", err)
 	}
 
-	deleteURL := fmt.Sprintf("%s/storage/v1/object/%s", baseURL, cfg.SupabaseStorageBucket)
+	deleteURL := fmt.Sprintf("%s/storage/v1/object/%s", baseURL, bucket)
 	req, err := http.NewRequest(http.MethodDelete, deleteURL, bytes.NewReader(payload))
 	if err != nil {
 		return fmt.Errorf("failed to create delete request: %w", err)
@@ -497,7 +530,7 @@ func extractSupabaseObjectPath(avatarURL string, cfg *config.Config) (string, er
 		return "", nil
 	}
 
-	publicPrefix := fmt.Sprintf("/storage/v1/object/public/%s/", cfg.SupabaseStorageBucket)
+	publicPrefix := fmt.Sprintf("/storage/v1/object/public/%s/", supabaseAssetBucket(cfg))
 	if !strings.HasPrefix(parsedAvatarURL.Path, publicPrefix) {
 		return "", nil
 	}

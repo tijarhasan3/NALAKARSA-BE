@@ -22,10 +22,13 @@ paths:
                 - email
                 - password
                 - role
+                - firstName
+                - lastName
                 - fullName
                 - affiliation
                 - location
-                - expertise
+                - security_question
+                - security_answer
               properties:
                 email:
                   type: string
@@ -39,6 +42,15 @@ paths:
                   type: string
                   enum: [akademisi, praktisi, profesional]
                   example: akademisi
+                firstName:
+                  type: string
+                  example: Budi
+                middleName:
+                  type: string
+                  example: ""
+                lastName:
+                  type: string
+                  example: Santoso
                 fullName:
                   type: string
                   example: Dr. Ir. Budi Santoso
@@ -56,7 +68,12 @@ paths:
                   example: Depok, Indonesia
                 expertise:
                   type: string
+                  description: Wajib untuk role akademisi atau profesional.
                   example: Internet of Things & AI
+                industry:
+                  type: string
+                  description: Wajib untuk role praktisi.
+                  example: Manufaktur
                 bio:
                   type: string
                   example: Menghubungkan riset akademik ke industri nyata.
@@ -162,7 +179,7 @@ paths:
     post:
       tags: [Auth]
       summary: Request password reset
-      description: Memverifikasi pertanyaan keamanan dan mengembalikan token reset sementara. Pengiriman email belum digunakan.
+      description: Memverifikasi pertanyaan keamanan lalu mengirim link reset ke email. Response sengaja generik dan tidak membocorkan keberadaan akun.
       requestBody:
         required: true
         content:
@@ -184,7 +201,7 @@ paths:
                   example: kucing
       responses:
         '200':
-          description: Security verification successful; reset token returned
+          description: Response generik; FE menunggu link reset pada email pengguna.
         '400':
           description: Security answer is incorrect or request is invalid
 
@@ -192,7 +209,7 @@ paths:
     post:
       tags: [Auth]
       summary: Reset password
-      description: Mengubah password menggunakan token reset dari endpoint forgot-password.
+      description: Mengubah password menggunakan token dari query parameter link email. Token berlaku 15 menit dan hanya dapat digunakan satu kali.
       requestBody:
         required: true
         content:
@@ -469,8 +486,8 @@ paths:
   /assets:
     post:
       tags: [Assets]
-      summary: Upload asset ke Supabase Storage
-      description: Menyimpan asset pada path users/{userID}/{category}/{uuid}.ext dan mengembalikan signed URL.
+      summary: Upload an asset to Supabase Storage
+      description: Stores an asset at users/{userID}/{category}/{uuid}.ext and returns a permanent public URL.
       security: [{ BearerAuth: [] }]
       requestBody:
         required: true
@@ -481,10 +498,14 @@ paths:
               required: [file]
               properties:
                 file: { type: string, format: binary }
-                category: { type: string, example: discussions }
+                category:
+                  type: string
+                  enum: [discussion, chat, avatars, general]
+                  default: general
+                  example: discussion
       responses:
-        '201': { description: Asset berhasil diupload }
-        '400': { description: File tidak valid atau melebihi batas ukuran }
+        '201': { description: Asset uploaded successfully }
+        '400': { description: Invalid file, category, or file size exceeds the limit }
 
   /publications/{publicationId}:
     get:
@@ -631,6 +652,13 @@ paths:
       security: [{ BearerAuth: [] }]
       parameters: [ { $ref: '#/components/parameters/ID' } ]
       responses: { '200': { description: Messages marked as read } }
+  /conversations/{id}:
+    delete:
+      tags: [Conversations]
+      summary: Leave/delete direct conversation
+      security: [{ BearerAuth: [] }]
+      parameters: [ { $ref: '#/components/parameters/ID' } ]
+      responses: { '200': { description: Conversation removed for current user } }
   /chat/contacts:
     get:
       tags: [Conversations]
@@ -727,6 +755,67 @@ paths:
           multipart/form-data:
             schema: { type: object, required: [file], properties: { file: { type: string, format: binary } } }
       responses: { '201': { description: Group attachment uploaded } }
+  /chats/groups/{groupId}:
+    patch:
+      tags: [Group Chat]
+      summary: Update collaboration group metadata
+      security: [{ BearerAuth: [] }]
+      parameters: [ { name: groupId, in: path, required: true, schema: { type: string, format: uuid } } ]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string }
+                description: { type: string }
+      responses: { '200': { description: Group chat updated } }
+  /chats/groups/{groupId}/members:
+    post:
+      tags: [Group Chat]
+      summary: Add members to collaboration group
+      security: [{ BearerAuth: [] }]
+      parameters: [ { name: groupId, in: path, required: true, schema: { type: string, format: uuid } } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [memberIds]
+              properties:
+                memberIds: { type: array, items: { type: string, format: uuid } }
+      responses: { '200': { description: Group members added } }
+  /chats/groups/{groupId}/members/{memberId}:
+    delete:
+      tags: [Group Chat]
+      summary: Remove member from collaboration group
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: groupId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: memberId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses: { '200': { description: Group member removed } }
+  /chats/groups/{groupId}/members/{memberId}/role:
+    patch:
+      tags: [Group Chat]
+      summary: Update group member role
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: groupId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: memberId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [role], properties: { role: { type: string } } }
+      responses: { '200': { description: Group member role updated } }
+  /chats/groups/{groupId}/leave:
+    post:
+      tags: [Group Chat]
+      summary: Leave collaboration group
+      security: [{ BearerAuth: [] }]
+      parameters: [ { name: groupId, in: path, required: true, schema: { type: string, format: uuid } } ]
+      responses: { '200': { description: Left collaboration group } }
   /chats/messages/{id}:
     delete:
       tags: [Conversations]
@@ -764,10 +853,16 @@ paths:
   /users/{id}/follow:
     post:
       tags: [Users]
-      summary: Follow or unfollow user
+      summary: Follow user (idempotent)
       security: [{ BearerAuth: [] }]
       parameters: [ { $ref: '#/components/parameters/ID' } ]
-      responses: { '200': { description: Follow state changed } }
+      responses: { '200': { description: User is followed; repeated calls remain followed } }
+    delete:
+      tags: [Users]
+      summary: Unfollow user
+      security: [{ BearerAuth: [] }]
+      parameters: [ { $ref: '#/components/parameters/ID' } ]
+      responses: { '200': { description: User is unfollowed } }
   /users/suggestions:
     get:
       tags: [Users]
@@ -974,6 +1069,18 @@ paths:
       responses:
         '200': { description: User skills returned }
         '400': { description: Invalid user ID }
+  /users/{user_id}/skills:
+    get:
+      tags: [Profile Skills]
+      summary: Get skills on a public profile (alias)
+      parameters:
+        - name: user_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200': { description: User skills returned }
+        '400': { description: Invalid user ID }
   /knowledge:
     post:
       tags: [Reference]
@@ -1082,6 +1189,35 @@ paths:
       responses:
         '201': { description: Organization created or existing organization returned }
         '400': { description: Invalid organization data }
+  /companies/search:
+    get:
+      tags: [Reference]
+      summary: Search companies
+      description: Search domestic companies with pagination.
+      parameters:
+        - $ref: '#/components/parameters/Search'
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/Limit'
+      responses:
+        '200':
+          description: Companies returned
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/OrganizationResponse'
+  /companies:
+    post:
+      tags: [Reference]
+      summary: Create company
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateOrganizationRequest'
+      responses:
+        '201': { description: Company created or existing company returned }
+        '400': { description: Invalid company data }
   /knowledge/search:
     get:
       tags: [Reference]
@@ -1121,7 +1257,21 @@ paths:
       summary: Update project
       security: [{ BearerAuth: [] }]
       parameters: [ { $ref: '#/components/parameters/ID' } ]
-      requestBody: { content: { application/json: { schema: { type: object } } } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string }
+                description: { type: string }
+                background: { type: string }
+                objective: { type: string }
+                expected_output: { type: string }
+                output: { type: string }
+                cover_url: { type: string }
+                visibility: { type: string, enum: [open, private] }
+                status: { type: string, enum: [IN_PROGRESS, COMPLETED, active, completed] }
       responses: { '200': { description: Project updated } }
     delete:
       tags: [Projects]
@@ -1135,6 +1285,22 @@ paths:
       summary: List project members
       parameters: [ { $ref: '#/components/parameters/ID' } ]
       responses: { '200': { description: Members returned } }
+    post:
+      tags: [Projects]
+      summary: Add project members
+      security: [{ BearerAuth: [] }]
+      parameters: [ { $ref: '#/components/parameters/ID' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                user_id: { type: string, format: uuid }
+                member_ids: { type: array, items: { type: string, format: uuid } }
+                contribution: { type: string }
+      responses: { '200': { description: Project members added } }
   /projects/{id}/applications:
     get:
       tags: [Projects]
@@ -1306,7 +1472,7 @@ paths:
                 title:
                   type: string
                   example: Tips Optimasi Query GORM PostgreSQL
-                content:
+                description:
                   type: string
                   example: Rekan-rekan, pastikan menggunakan preload secara bijak agar terhindar dari N+1 query...
                 background: { type: string }
@@ -1314,12 +1480,17 @@ paths:
                 expected_output: { type: string }
                 media_url: { type: string }
                 topic_id: { type: string, format: uuid }
+                visibility:
+                  type: string
+                  enum: [open, private]
+                  default: open
                 category:
                   type: string
                   example: Tech
                 tags:
-                  type: string
-                  example: gorm,postgres,go
+                  type: array
+                  items: { type: string }
+                  example: [gorm, postgres, go]
       responses:
         '201':
           description: Topik diskusi berhasil dibuat
@@ -1365,17 +1536,21 @@ paths:
               properties:
                 title:
                   type: string
-                content:
+                description:
                   type: string
                 background: { type: string }
                 objective: { type: string }
                 expected_output: { type: string }
                 media_url: { type: string }
                 topic_id: { type: string, format: uuid }
+                visibility:
+                  type: string
+                  enum: [open, private]
                 category:
                   type: string
                 tags:
-                  type: string
+                  type: array
+                  items: { type: string }
       responses:
         '200':
           description: Diskusi diperbarui
@@ -1421,6 +1596,53 @@ paths:
           schema: { type: string, format: uuid }
       responses:
         '200': { description: Upvote berhasil dihapus }
+
+  /discussions/{id}/votes:
+    post:
+      tags: [Discussions]
+      summary: Vote discussion
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Vote saved; response contains discussion_id, upvote_count, and has_upvoted }
+    delete:
+      tags: [Discussions]
+      summary: Remove discussion vote
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: Vote removed; response contains discussion_id, upvote_count, and has_upvoted }
+
+  /discussions/{id}/replies:
+    get:
+      tags: [Discussions]
+      summary: List discussion replies
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/Page' }
+        - { $ref: '#/components/parameters/Limit' }
+      responses:
+        '200': { description: Replies returned with creator and avatar_url }
+    post:
+      tags: [Discussions]
+      summary: Add discussion reply
+      security: [{ BearerAuth: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [content]
+              properties:
+                content: { type: string }
+                parent_id: { type: string, format: uuid, nullable: true }
+      responses:
+        '201': { description: Reply created }
 
   /discussions/{id}/collaboration:
     get:
@@ -1473,9 +1695,50 @@ paths:
       security: [{ BearerAuth: [] }]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title: { type: string }
+                cover_url: { type: string }
+                background: { type: string }
+                objective: { type: string }
+                expected_output: { type: string }
+                visibility: { type: string, enum: [open, private] }
       responses:
         '200': { description: Pengajuan diterima dan kolaborasi aktif dibuat }
         '403': { description: Hanya pemilik diskusi/project yang dapat menyetujui }
+
+  /collaborations/invite:
+    post:
+      tags: [Collaborations]
+      summary: Create a private collaboration and invite members
+      security: [{ BearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [discussion_id]
+              properties:
+                discussion_id: { type: string, format: uuid }
+                invited_user_id: { type: string, format: uuid }
+                member_ids: { type: array, items: { type: string, format: uuid } }
+                title: { type: string }
+                cover_url: { type: string }
+                description: { type: string }
+                background: { type: string }
+                objective: { type: string }
+                expected_output: { type: string }
+                visibility: { type: string, enum: [open, private], default: private }
+                proposed_contribution: { type: string }
+      responses:
+        '201': { description: Collaboration project and group chat created }
+        '403': { description: Only the discussion owner can invite collaborators }
 
   /collaborations/requests/{id}/reject:
     patch:
@@ -1915,12 +2178,16 @@ components:
     SendGroupMessageRequest:
       type: object
       properties:
+        client_message_id: { type: string }
+        clientMessageId: { type: string, description: CamelCase compatibility alias for client_message_id }
         text: { type: string }
         content: { type: string }
+        message: { type: string, description: Compatibility alias for content }
+        body: { type: string, description: Compatibility alias for content }
         attachment_path: { type: string }
         attachment_name: { type: string }
         attachment_mime_type: { type: string }
-        attachment_size: { type: integer, format: int64 }
+        attachment_size: { oneOf: [{ type: integer, format: int64 }, { type: string, example: "0.02 MB" }], description: File size in bytes or human-readable format }
         attachment_type: { type: string, enum: [image, file] }
     APIResponseRegister:
       type: object

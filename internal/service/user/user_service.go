@@ -31,6 +31,8 @@ type UserService interface {
 	GetMyStats(userID uuid.UUID) (*dto.UserStatsResponse, error)
 	GetUserStats(userID uuid.UUID) (*dto.UserStatsResponse, error)
 	ToggleFollow(currentUserID, targetUserID uuid.UUID) (*dto.ToggleFollowResponse, error)
+	Follow(currentUserID, targetUserID uuid.UUID) (*dto.ToggleFollowResponse, error)
+	Unfollow(currentUserID, targetUserID uuid.UUID) (*dto.ToggleFollowResponse, error)
 	GetFollowers(currentUserID *uuid.UUID, targetUserID uuid.UUID, page, limit int) ([]dto.FollowUserItemResponse, int64, error)
 	GetFollowing(currentUserID *uuid.UUID, targetUserID uuid.UUID, page, limit int) ([]dto.FollowUserItemResponse, int64, error)
 }
@@ -236,10 +238,11 @@ func (s *userService) GetMyProjects(userID uuid.UUID) (*dto.MyProjectsResponse, 
 	res := make([]dto.ProjectResponse, len(projects))
 	for i, p := range projects {
 		projRes := toProjectResponse(p)
-		if projRes.Initiator == "" {
+		if projRes.Initiator.ID == uuid.Nil {
 			owner, err := s.userRepo.GetByID(p.OwnerID)
 			if err == nil && owner != nil {
-				projRes.Initiator = owner.FullName
+				projRes.Initiator = dto.ProjectInitiatorResponse{ID: owner.ID, FullName: owner.FullName, Email: owner.Email, Role: owner.Role, AvatarURL: owner.AvatarURL}
+				projRes.InitiatorName = owner.FullName
 			}
 		}
 		res[i] = projRes
@@ -333,6 +336,66 @@ func (s *userService) ToggleFollow(currentUserID, targetUserID uuid.UUID) (*dto.
 		IsFollowing:  isFollowing,
 		TargetUserID: targetUserID,
 	}, nil
+}
+
+func (s *userService) Follow(currentUserID, targetUserID uuid.UUID) (*dto.ToggleFollowResponse, error) {
+	if currentUserID == targetUserID {
+		return nil, errors.New("cannot follow yourself")
+	}
+	targetUser, err := s.userRepo.GetByID(targetUserID)
+	if err != nil {
+		return nil, err
+	}
+	if targetUser == nil {
+		return nil, errors.New("target user not found")
+	}
+	isFollowing, err := s.userRepo.IsFollowing(currentUserID, targetUserID)
+	if err != nil {
+		return nil, err
+	}
+	if !isFollowing {
+		if err := s.userRepo.Follow(currentUserID, targetUserID); err != nil {
+			return nil, err
+		}
+		s.notifyNewFollower(currentUserID, targetUserID)
+	}
+	return &dto.ToggleFollowResponse{Message: "User followed successfully", IsFollowing: true, TargetUserID: targetUserID}, nil
+}
+
+func (s *userService) Unfollow(currentUserID, targetUserID uuid.UUID) (*dto.ToggleFollowResponse, error) {
+	if currentUserID == targetUserID {
+		return nil, errors.New("cannot unfollow yourself")
+	}
+	targetUser, err := s.userRepo.GetByID(targetUserID)
+	if err != nil {
+		return nil, err
+	}
+	if targetUser == nil {
+		return nil, errors.New("target user not found")
+	}
+	if err := s.userRepo.Unfollow(currentUserID, targetUserID); err != nil {
+		return nil, err
+	}
+	return &dto.ToggleFollowResponse{Message: "User unfollowed successfully", IsFollowing: false, TargetUserID: targetUserID}, nil
+}
+
+func (s *userService) notifyNewFollower(currentUserID, targetUserID uuid.UUID) {
+	if s.notifRepo == nil {
+		return
+	}
+	follower, _ := s.userRepo.GetByID(currentUserID)
+	followerName := "Someone"
+	if follower != nil && follower.FullName != "" {
+		followerName = follower.FullName
+	}
+	notifPayload, _ := json.Marshal(map[string]interface{}{
+		"title": "New Follower", "message": fmt.Sprintf("%s is now following you", followerName),
+	})
+	notif := model.Notification{
+		UserID: targetUserID, Type: constant.TypeFollow, ActorID: &currentUserID,
+		ResourceType: constant.ResourceUser, ResourceID: &currentUserID, Payload: string(notifPayload),
+	}
+	_ = s.notifRepo.Create(&notif)
 }
 
 func (s *userService) GetFollowers(currentUserID *uuid.UUID, targetUserID uuid.UUID, page, limit int) ([]dto.FollowUserItemResponse, int64, error) {
@@ -440,6 +503,11 @@ func (s *userService) toUserResponse(u *model.User) *dto.UserResponse {
 }
 
 func toProjectResponse(p model.Project) dto.ProjectResponse {
+	members := make([]dto.ProjectMemberResponse, 0, len(p.Members))
+	for _, member := range p.Members {
+		members = append(members, dto.ProjectMemberResponse{ID: member.ID, UserID: member.UserID, FullName: member.User.FullName, Role: member.Role, Status: member.Status, JoinedAt: member.JoinedAt, AvatarURL: member.User.AvatarURL, Contribution: member.Contribution, IsOwner: member.UserID == p.OwnerID})
+	}
+	initiator := dto.ProjectInitiatorResponse{ID: p.Owner.ID, FullName: p.Owner.FullName, Email: p.Owner.Email, Role: p.Owner.Role, AvatarURL: p.Owner.AvatarURL}
 	return dto.ProjectResponse{
 		ID:                 p.ID,
 		Title:              p.Title,
@@ -452,7 +520,16 @@ func toProjectResponse(p model.Project) dto.ProjectResponse {
 		Deadline:           p.Deadline,
 		Progress:           p.Progress,
 		CreatedAt:          p.CreatedAt,
-		Initiator:          p.Owner.FullName,
+		Background:         p.Background,
+		Objective:          p.Objective,
+		ExpectedOutput:     p.ExpectedOutput,
+		CoverURL:           p.CoverURL,
+		Visibility:         p.Visibility,
+		Initiator:          initiator,
+		InitiatorName:      p.Owner.FullName,
+		InitiatorID:        p.OwnerID,
 		SourceDiscussionID: p.SourceDiscussionID,
+		Members:            members,
+		MemberCount:        len(members),
 	}
 }

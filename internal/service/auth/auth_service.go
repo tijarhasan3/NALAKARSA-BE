@@ -41,6 +41,8 @@ type AuthService interface {
 	ResendVerificationEmail(req dto.ResendVerificationEmailRequest) error
 }
 
+var ErrPasswordResetInvalid = errors.New("password reset request is invalid")
+
 type passwordResetClaims struct {
 	Purpose string `json:"purpose"`
 	UserID  string `json:"user_id"`
@@ -59,6 +61,19 @@ func NewAuthService(userRepo userrepository.UserRepository, cfg *config.Config) 
 
 func (s *authService) Register(req dto.RegisterRequest, ctx *dto.AuthRequestContext) (*dto.AuthData, error) {
 	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
+	req.Role = strings.ToLower(strings.TrimSpace(req.Role))
+	switch req.Role {
+	case "praktisi":
+		if strings.TrimSpace(req.Industry) == "" {
+			return nil, errors.New("industry is required for praktisi")
+		}
+	case "akademisi", "profesional":
+		if strings.TrimSpace(req.Expertise) == "" {
+			return nil, errors.New("expertise is required for akademisi or profesional")
+		}
+	default:
+		return nil, errors.New("role must be akademisi, praktisi, or profesional")
+	}
 	existing, err := s.userRepo.GetByEmail(req.Email)
 	if err != nil {
 		return nil, err
@@ -318,8 +333,8 @@ func (s *authService) RequestPasswordReset(req dto.ForgotPasswordRequest) (strin
 	if err != nil {
 		return "", err
 	}
-	if user == nil || user.SecurityQuestion != req.SecurityQuestion || !utils.ComparePassword(user.SecurityAnswerHash, normalizeSecurityAnswer(req.SecurityAnswer)) {
-		return "", errors.New("security question answer is incorrect")
+	if user == nil || !strings.EqualFold(strings.TrimSpace(user.SecurityQuestion), strings.TrimSpace(req.SecurityQuestion)) || !utils.ComparePassword(user.SecurityAnswerHash, normalizeSecurityAnswer(req.SecurityAnswer)) {
+		return "", ErrPasswordResetInvalid
 	}
 
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, passwordResetClaims{
@@ -332,6 +347,11 @@ func (s *authService) RequestPasswordReset(req dto.ForgotPasswordRequest) (strin
 	})
 	signedToken, err := token.SignedString([]byte(s.cfg.JWTSecret))
 	if err != nil {
+		return "", err
+	}
+	tokenHash := sha256.Sum256([]byte(signedToken))
+	expiresAt := time.Now().Add(15 * time.Minute)
+	if err := s.userRepo.SetPasswordResetToken(user.ID, hex.EncodeToString(tokenHash[:]), expiresAt); err != nil {
 		return "", err
 	}
 	if s.email != nil {
@@ -369,6 +389,10 @@ func (s *authService) ResetPassword(req dto.ResetPasswordRequest) error {
 	if err != nil || user == nil {
 		return errors.New("user not found")
 	}
+	tokenHash := sha256.Sum256([]byte(req.Token))
+	if err := s.userRepo.ConsumePasswordResetToken(user.ID, hex.EncodeToString(tokenHash[:])); err != nil {
+		return err
+	}
 	passwordHash, err := utils.HashPassword(req.NewPassword)
 	if err != nil {
 		return err
@@ -393,13 +417,13 @@ func (s *authService) ResetPassword(req dto.ResetPasswordRequest) error {
 func (s *authService) VerifyEmail(req dto.VerifyEmailRequest) error {
 	user, err := s.userRepo.GetByEmail(strings.ToLower(strings.TrimSpace(req.Email)))
 	if err != nil || user == nil {
-		return errors.New("email atau kode verifikasi tidak valid")
+		return errors.New("email or verification code is invalid")
 	}
 	if user.EmailVerifiedAt != nil || user.EmailVerificationExpiresAt == nil || time.Now().After(*user.EmailVerificationExpiresAt) {
-		return errors.New("kode verifikasi tidak valid atau sudah kedaluwarsa")
+		return errors.New("verification code is invalid or has expired")
 	}
 	if hashVerificationCode(req.Code) != user.EmailVerificationCodeHash {
-		return errors.New("email atau kode verifikasi tidak valid")
+		return errors.New("email or verification code is invalid")
 	}
 	if err := s.userRepo.MarkEmailVerified(user.ID); err != nil {
 		return err

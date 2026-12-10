@@ -29,7 +29,11 @@ func (h *AssetHandler) Upload(c *gin.Context) {
 		utils.ErrorJSONResponseWithMessage(c, http.StatusBadRequest, "File is required")
 		return
 	}
-	category := strings.TrimSpace(c.DefaultPostForm("category", "general"))
+	category, categoryErr := utils.NormalizeAssetCategoryForRequest(c.DefaultPostForm("category", "general"))
+	if categoryErr != nil {
+		utils.ErrorJSONResponseWithMessage(c, http.StatusBadRequest, categoryErr.Error())
+		return
+	}
 	path, signedURL, err := utils.UploadAssetToSupabase(userID, category, file, h.cfg)
 	if err != nil {
 		status := http.StatusBadRequest

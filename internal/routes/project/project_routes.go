@@ -15,6 +15,9 @@ func RegisterRoutes(public *gin.RouterGroup, protected *gin.RouterGroup, h *proj
 
 	protected.POST("/projects", h.Create)
 	protected.POST("/collaborations/from-discussion", h.CreateFromDiscussion)
+	protected.POST("/collaborations/invite", h.InviteFromDiscussion)
+	protected.POST("/projects/:id/members", h.AddProjectMembers)
+	protected.POST("/collaborations/:id/members", h.AddProjectMembers)
 	protected.PATCH("/projects/:id", h.Update)
 	protected.DELETE("/projects/:id", h.Delete)
 	protected.POST("/projects/:id/applications", h.Apply)

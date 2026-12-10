@@ -75,7 +75,7 @@ func LoadConfig() *Config {
 		SupabaseServiceRoleKey:   getEnv("SUPABASE_SERVICE_ROLE_KEY", ""),
 		SupabaseStorageBucket:    getEnv("SUPABASE_STORAGE_BUCKET", ""),
 		SupabaseAssetBucket:      getEnv("SUPABASE_ASSET_BUCKET", "assets"),
-		SupabaseChatBucket:       getEnv("SUPABASE_CHAT_BUCKET", "chat-attachments"),
+		SupabaseChatBucket:       getEnv("SUPABASE_CHAT_BUCKET", "Chat-attachments"),
 		SupabaseAssetMaxFileSize: int64(getEnvAsInt("SUPABASE_ASSET_MAX_FILE_SIZE", 10485760)),
 		SupabaseChatMaxFileSize:  int64(getEnvAsInt("SUPABASE_CHAT_MAX_FILE_SIZE", 10485760)),
 		FirebaseDatabaseURL:      getEnv("FIREBASE_DATABASE_URL", ""),

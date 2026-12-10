@@ -224,6 +224,8 @@ func InitDB(cfg *config.Config) (*gorm.DB, error) {
 		`ALTER TABLE users ADD COLUMN IF NOT EXISTS security_answer_hash VARCHAR(255) NOT NULL DEFAULT ''`,
 		`ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verification_code_hash VARCHAR(64) NOT NULL DEFAULT ''`,
 		`ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verification_expires_at TIMESTAMPTZ`,
+		`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_reset_token_hash VARCHAR(64) NOT NULL DEFAULT ''`,
+		`ALTER TABLE users ADD COLUMN IF NOT EXISTS password_reset_token_expires_at TIMESTAMPTZ`,
 		`ALTER TABLE messages ADD COLUMN IF NOT EXISTS attachment_path TEXT`,
 		`ALTER TABLE messages ADD COLUMN IF NOT EXISTS attachment_name VARCHAR(255)`,
 		`ALTER TABLE messages ADD COLUMN IF NOT EXISTS attachment_mime_type VARCHAR(100)`,
@@ -243,7 +245,14 @@ func InitDB(cfg *config.Config) (*gorm.DB, error) {
 	}
 	_ = db.Exec("ALTER TABLE discussions ADD COLUMN IF NOT EXISTS replies_count BIGINT DEFAULT 0 NOT NULL").Error
 	_ = db.Exec("ALTER TABLE discussions ADD COLUMN IF NOT EXISTS upvote_count BIGINT DEFAULT 0 NOT NULL").Error
-	_ = db.Exec("ALTER TABLE discussions ADD COLUMN IF NOT EXISTS visibility VARCHAR(20) NOT NULL DEFAULT 'public'").Error
+	_ = db.Exec("ALTER TABLE discussions ADD COLUMN IF NOT EXISTS visibility VARCHAR(20) NOT NULL DEFAULT 'open'").Error
+	_ = db.Exec("ALTER TABLE projects ADD COLUMN IF NOT EXISTS visibility VARCHAR(20) NOT NULL DEFAULT 'open'").Error
+	_ = db.Exec("ALTER TABLE projects ADD COLUMN IF NOT EXISTS cover_url TEXT NOT NULL DEFAULT ''").Error
+	_ = db.Exec("ALTER TABLE projects ADD COLUMN IF NOT EXISTS background TEXT NOT NULL DEFAULT ''").Error
+	_ = db.Exec("ALTER TABLE projects ADD COLUMN IF NOT EXISTS objective TEXT NOT NULL DEFAULT ''").Error
+	_ = db.Exec("ALTER TABLE projects ADD COLUMN IF NOT EXISTS expected_output TEXT NOT NULL DEFAULT ''").Error
+	_ = db.Exec("ALTER TABLE project_members ADD COLUMN IF NOT EXISTS contribution TEXT NOT NULL DEFAULT ''").Error
+	_ = db.Exec("ALTER TABLE group_chats ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''").Error
 	_ = db.Exec("CREATE EXTENSION IF NOT EXISTS pg_trgm").Error
 	_ = db.Exec("DELETE FROM refresh_tokens WHERE expires_at <= NOW()").Error
 	_ = db.Exec("CREATE INDEX IF NOT EXISTS idx_refresh_tokens_expires_at ON refresh_tokens (expires_at)").Error

@@ -15,6 +15,7 @@ type ConversationRepository interface {
 	GetDirectByPair(userA, userB uuid.UUID) (*model.Conversation, error)
 	ListByUser(userID uuid.UUID, page, limit int) ([]model.Conversation, int64, error)
 	AddMember(member *model.ConversationMember) error
+	DeleteConversationMember(conversationID, userID uuid.UUID) error
 	GetMember(conversationID, userID uuid.UUID) (*model.ConversationMember, error)
 	UpdateLastRead(conversationID, userID, messageID uuid.UUID) error
 	GetLastReadMessage(conversationID, userID uuid.UUID) (*model.Message, error)
@@ -35,6 +36,10 @@ type ConversationRepository interface {
 	GetGroupMessageByID(id uuid.UUID) (*model.GroupMessage, error)
 	DeleteGroupMessage(id uuid.UUID) error
 	UpdateGroupChatLastMessage(groupChatID uuid.UUID, lastMessage string) error
+	UpdateGroupChat(groupChat *model.GroupChat) error
+	AddGroupMember(member *model.GroupChatMember) error
+	RemoveGroupMember(groupChatID, userID uuid.UUID) error
+	UpdateGroupMemberRole(groupChatID, userID uuid.UUID, role string) error
 }
 
 type pgConversationRepository struct {
@@ -63,7 +68,7 @@ func (r *pgConversationRepository) GetByID(id uuid.UUID) (*model.Conversation, e
 
 func (r *pgConversationRepository) GetDirectByPair(userA, userB uuid.UUID) (*model.Conversation, error) {
 	var conv model.Conversation
-	err := r.db.Preload("Members.User").
+	err := r.db.Preload("Members.User").Preload("Project").
 		Where("type = 'direct' AND id IN ("+
 			"SELECT cm1.conversation_id FROM conversation_members cm1 "+
 			"INNER JOIN conversation_members cm2 ON cm1.conversation_id = cm2.conversation_id "+
@@ -100,6 +105,10 @@ func (r *pgConversationRepository) ListByUser(userID uuid.UUID, page, limit int)
 
 func (r *pgConversationRepository) AddMember(member *model.ConversationMember) error {
 	return r.db.Create(member).Error
+}
+
+func (r *pgConversationRepository) DeleteConversationMember(conversationID, userID uuid.UUID) error {
+	return r.db.Where("conversation_id = ? AND user_id = ?", conversationID, userID).Delete(&model.ConversationMember{}).Error
 }
 
 func (r *pgConversationRepository) GetMember(conversationID, userID uuid.UUID) (*model.ConversationMember, error) {
@@ -230,7 +239,7 @@ func (r *pgConversationRepository) ListGroupChatsByUser(userID uuid.UUID) ([]mod
 
 func (r *pgConversationRepository) GetGroupChatByID(id uuid.UUID) (*model.GroupChat, error) {
 	var groupChat model.GroupChat
-	err := r.db.Preload("Members.User").
+	err := r.db.Preload("Members.User").Preload("Project").
 		Where("id = ? OR topic_id = ? OR project_id = ?", id, id, id).
 		First(&groupChat).Error
 	if err != nil {
@@ -250,16 +259,7 @@ func (r *pgConversationRepository) IsGroupChatMember(groupChatID, userID uuid.UU
 
 	var count int64
 	err = r.db.Model(&model.GroupChatMember{}).
-		Joins("JOIN group_chats ON group_chats.id = group_chat_members.group_chat_id").
-		Where("group_chat_members.group_chat_id = ? AND group_chat_members.user_id = ?", gc.ID, userID).
-		Where(`EXISTS (
-			SELECT 1 FROM projects p
-			WHERE p.id = group_chats.project_id
-			AND (p.owner_id = ? OR EXISTS (
-				SELECT 1 FROM project_members pm
-				WHERE pm.project_id = p.id AND pm.user_id = ? AND pm.status = 'active'
-			))
-		)`, userID, userID).
+		Where("group_chat_id = ? AND user_id = ?", gc.ID, userID).
 		Count(&count).Error
 	return count > 0, err
 }
@@ -302,6 +302,19 @@ func (r *pgConversationRepository) UpdateGroupChatLastMessage(groupChatID uuid.U
 			"last_message":      lastMessage,
 			"last_message_time": gorm.Expr("NOW()"),
 		}).Error
+}
+
+func (r *pgConversationRepository) UpdateGroupChat(groupChat *model.GroupChat) error {
+	return r.db.Save(groupChat).Error
+}
+func (r *pgConversationRepository) AddGroupMember(member *model.GroupChatMember) error {
+	return r.db.Where("group_chat_id = ? AND user_id = ?", member.GroupChatID, member.UserID).FirstOrCreate(member).Error
+}
+func (r *pgConversationRepository) RemoveGroupMember(groupChatID, userID uuid.UUID) error {
+	return r.db.Where("group_chat_id = ? AND user_id = ?", groupChatID, userID).Delete(&model.GroupChatMember{}).Error
+}
+func (r *pgConversationRepository) UpdateGroupMemberRole(groupChatID, userID uuid.UUID, role string) error {
+	return r.db.Model(&model.GroupChatMember{}).Where("group_chat_id = ? AND user_id = ?", groupChatID, userID).Update("role", role).Error
 }
 
 func (r *pgConversationRepository) GetMessageByID(id uuid.UUID) (*model.Message, error) {

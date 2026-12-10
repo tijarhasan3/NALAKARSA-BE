@@ -26,6 +26,7 @@ func RegisterRoutes(public *gin.RouterGroup, protected *gin.RouterGroup, h *user
 	protected.GET("/users/me/followers", h.GetFollowers)
 	protected.GET("/users/me/following", h.GetFollowing)
 	protected.POST("/users/me/avatar", h.UploadAvatar)
-	protected.POST("/users/:id/follow", h.ToggleFollow)
+	protected.POST("/users/:id/follow", h.FollowUser)
+	protected.DELETE("/users/:id/follow", h.UnfollowUser)
 	protected.GET("/users/suggestions", suggestions)
 }

@@ -82,20 +82,20 @@ func (r *CreateDiscussionRequest) GetMediaURL() string {
 }
 
 type UpdateDiscussionRequest struct {
-	Title          string        `json:"title" binding:"required,min=1"`
-	Description    string        `json:"description"`
-	Excerpt        string        `json:"excerpt"`
-	Background     string        `json:"background"`
-	Objective      string        `json:"objective"`
-	ExpectedOutput string        `json:"expected_output"`
-	MediaURL       string        `json:"media_url"`
-	AssetURL       string        `json:"asset_url"`
-	ImageURL       string        `json:"image_url"`
-	TopicID        *uuid.UUID    `json:"topic_id"`
-	Category       string        `json:"category" binding:"required"`
-	Visibility     string        `json:"visibility"`
-	Tags           StringOrArray `json:"tags"`
-	Status         string        `json:"status" binding:"omitempty,oneof=open resolved closed"`
+	Title          string         `json:"title"`
+	Description    string         `json:"description"`
+	Excerpt        string         `json:"excerpt"`
+	Background     string         `json:"background"`
+	Objective      string         `json:"objective"`
+	ExpectedOutput string         `json:"expected_output"`
+	MediaURL       string         `json:"media_url"`
+	AssetURL       string         `json:"asset_url"`
+	ImageURL       string         `json:"image_url"`
+	TopicID        *uuid.UUID     `json:"topic_id"`
+	Category       string         `json:"category"`
+	Visibility     string         `json:"visibility"`
+	Tags           *StringOrArray `json:"tags"`
+	Status         string         `json:"status" binding:"omitempty,oneof=open resolved closed"`
 }
 
 func (r *UpdateDiscussionRequest) GetDescription() string {
@@ -120,12 +120,13 @@ func (r *UpdateDiscussionRequest) GetMediaURL() string {
 
 type DiscussionCreator struct {
 	ID          uuid.UUID `json:"id"`
+	Email       string    `json:"email"`
 	FullName    string    `json:"fullName"`
 	PrefixTitle string    `json:"prefixTitle"`
 	SuffixTitle string    `json:"suffixTitle"`
 	Role        string    `json:"role"`
 	AvatarURL   string    `json:"avatarUrl"`
-	AvatarUrl   string    `json:"-"`
+	AvatarUrl   string    `json:"avatar_url"`
 }
 
 type DiscussionReplyResponse struct {
@@ -144,36 +145,40 @@ type DiscussionRepliesData struct {
 }
 
 type DiscussionResponse struct {
-	ID                     uuid.UUID  `json:"id"`
-	Title                  string     `json:"title"`
-	Description            string     `json:"description"`
-	Background             string     `json:"background"`
-	Objective              string     `json:"objective"`
-	ExpectedOutput         string     `json:"expected_output"`
-	MediaURL               string     `json:"media_url"`
-	TopicID                *uuid.UUID `json:"topic_id"`
-	Excerpt                string     `json:"excerpt,omitempty"`
-	Category               string     `json:"category"`
-	Tags                   []string   `json:"tags"`
-	Status                 string     `json:"status"`
-	Visibility             string     `json:"visibility"`
-	IsInCollaboration      bool       `json:"isInCollaboration"`
-	HasActiveCollaboration bool       `json:"has_active_collaboration"`
-	CollaborationID        *uuid.UUID `json:"collaboration_id,omitempty"`
-	Replies                int64      `json:"replies"`
-	UpvoteCount            int64      `json:"upvote_count"`
-	HasUpvoted             bool       `json:"has_upvoted"`
-	Time                   time.Time  `json:"time"`
-	CreatedAt              time.Time  `json:"createdAt"`
-	UpdatedAt              time.Time  `json:"updated_at"`
-	AuthorID               uuid.UUID  `json:"author_id"`
-	Author                 string     `json:"author"`
-	PrefixTitle            string     `json:"prefixTitle"`
-	SuffixTitle            string     `json:"suffixTitle"`
-	Role                   string     `json:"role"`
-	AvatarURL              string     `json:"avatarUrl"`
-	AvatarUrl              string     `json:"-"`
-	SourceDiscussionID     *uuid.UUID `json:"sourceDiscussionId"`
+	ID                     uuid.UUID         `json:"id"`
+	Title                  string            `json:"title"`
+	Description            string            `json:"description"`
+	Background             string            `json:"background"`
+	Objective              string            `json:"objective"`
+	ExpectedOutput         string            `json:"expected_output"`
+	MediaURL               string            `json:"media_url"`
+	TopicID                *uuid.UUID        `json:"topic_id"`
+	Excerpt                string            `json:"excerpt,omitempty"`
+	Category               string            `json:"category"`
+	Tags                   []string          `json:"tags"`
+	Status                 string            `json:"status"`
+	Visibility             string            `json:"visibility"`
+	IsInCollaboration      bool              `json:"isInCollaboration"`
+	IsInCollaborationSnake bool              `json:"is_in_collaboration"`
+	HasActiveCollaboration bool              `json:"has_active_collaboration"`
+	CollaborationStatus    string            `json:"collaboration_status"`
+	CollaborationID        *uuid.UUID        `json:"collaboration_id,omitempty"`
+	Replies                int64             `json:"replies"`
+	RepliesCount           int64             `json:"replies_count"`
+	UpvoteCount            int64             `json:"upvote_count"`
+	HasUpvoted             bool              `json:"has_upvoted"`
+	Time                   time.Time         `json:"time"`
+	CreatedAt              time.Time         `json:"createdAt"`
+	UpdatedAt              time.Time         `json:"updated_at"`
+	AuthorID               uuid.UUID         `json:"author_id"`
+	Author                 string            `json:"author"`
+	PrefixTitle            string            `json:"prefixTitle"`
+	SuffixTitle            string            `json:"suffixTitle"`
+	Role                   string            `json:"role"`
+	AvatarURL              string            `json:"avatarUrl"`
+	AvatarUrl              string            `json:"avatar_url"`
+	SourceDiscussionID     *uuid.UUID        `json:"sourceDiscussionId"`
+	Creator                DiscussionCreator `json:"creator"`
 }
 
 type DiscussionDetailResponse struct {
@@ -191,9 +196,12 @@ type DiscussionDetailResponse struct {
 	Status                 string                    `json:"status"`
 	Visibility             string                    `json:"visibility"`
 	IsInCollaboration      bool                      `json:"isInCollaboration"`
+	IsInCollaborationSnake bool                      `json:"is_in_collaboration"`
 	HasActiveCollaboration bool                      `json:"has_active_collaboration"`
+	CollaborationStatus    string                    `json:"collaboration_status"`
 	CollaborationID        *uuid.UUID                `json:"collaboration_id,omitempty"`
 	Replies                int64                     `json:"replies"`
+	RepliesCount           int64                     `json:"replies_count"`
 	UpvoteCount            int64                     `json:"upvote_count"`
 	HasUpvoted             bool                      `json:"has_upvoted"`
 	Time                   time.Time                 `json:"time"`
@@ -205,7 +213,7 @@ type DiscussionDetailResponse struct {
 	SuffixTitle            string                    `json:"suffixTitle"`
 	Role                   string                    `json:"role"`
 	AvatarURL              string                    `json:"avatarUrl"`
-	AvatarUrl              string                    `json:"-"`
+	AvatarUrl              string                    `json:"avatar_url"`
 	SourceDiscussionID     *uuid.UUID                `json:"sourceDiscussionId"`
 	Creator                DiscussionCreator         `json:"creator"`
 	RepliesList            []DiscussionReplyResponse `json:"repliesList"`

@@ -65,6 +65,54 @@ func (h *ProjectHandler) CreateFromDiscussion(c *gin.Context) {
 	utils.JSONResponse(c, http.StatusCreated, "Project created from discussion successfully", project.ProjectResponse, nil)
 }
 
+func (h *ProjectHandler) InviteFromDiscussion(c *gin.Context) {
+	userID := c.MustGet("user_id").(uuid.UUID)
+	var req dto.InviteCollaborationRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		utils.ValidationErrorResponse(c, err)
+		return
+	}
+	project, err := h.projService.InviteFromDiscussion(userID, req)
+	if err != nil {
+		status := http.StatusBadRequest
+		if strings.Contains(err.Error(), "only the discussion owner") {
+			status = http.StatusForbidden
+		}
+		if strings.Contains(err.Error(), "not found") {
+			status = http.StatusNotFound
+		}
+		utils.ErrorJSONResponseWithMessage(c, status, err.Error())
+		return
+	}
+	utils.JSONResponse(c, http.StatusCreated, "Private collaboration project created successfully", project, nil)
+}
+
+func (h *ProjectHandler) AddProjectMembers(c *gin.Context) {
+	userID := c.MustGet("user_id").(uuid.UUID)
+	projectID, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		utils.ErrorJSONResponseWithMessage(c, http.StatusBadRequest, "Invalid project ID format")
+		return
+	}
+	var req dto.AddProjectMemberRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		utils.ValidationErrorResponse(c, err)
+		return
+	}
+	if err := h.projService.AddProjectMembers(userID, projectID, req); err != nil {
+		status := http.StatusBadRequest
+		if strings.Contains(err.Error(), "only the project initiator") {
+			status = http.StatusForbidden
+		}
+		if strings.Contains(err.Error(), "not found") {
+			status = http.StatusNotFound
+		}
+		utils.ErrorJSONResponseWithMessage(c, status, err.Error())
+		return
+	}
+	utils.JSONResponse(c, http.StatusOK, "Project members updated successfully", gin.H{"project_id": projectID}, nil)
+}
+
 func (h *ProjectHandler) GetByID(c *gin.Context) {
 	id, err := uuid.Parse(c.Param("id"))
 	if err != nil {
@@ -126,6 +174,8 @@ func (h *ProjectHandler) Update(c *gin.Context) {
 			statusCode = http.StatusNotFound
 		} else if err.Error() == "unauthorized to update this project" {
 			statusCode = http.StatusForbidden
+		} else if strings.Contains(err.Error(), "visibility must") {
+			statusCode = http.StatusBadRequest
 		}
 		utils.ErrorJSONResponseWithMessage(c, statusCode, err.Error())
 		return
@@ -339,6 +389,8 @@ func (h *ProjectHandler) submitCollabRequest(c *gin.Context, userID uuid.UUID, r
 			statusCode = http.StatusNotFound
 		} else if err.Error() == "you already have a pending collaboration request for this topic/project" {
 			statusCode = http.StatusConflict
+		} else if strings.Contains(err.Error(), "private") || strings.Contains(err.Error(), "completed") {
+			statusCode = http.StatusForbidden
 		}
 		utils.ErrorJSONResponseWithMessage(c, statusCode, err.Error())
 		return
@@ -407,9 +459,7 @@ func (h *ProjectHandler) ApproveCollabRequest(c *gin.Context) {
 			return
 		}
 	}
-	_ = req
-
-	res, err := h.projService.ApproveCollabRequest(requestID, userID)
+	res, err := h.projService.ApproveCollabRequest(requestID, userID, req)
 	if err != nil {
 		statusCode := http.StatusInternalServerError
 		if err.Error() == "collaboration request not found" {
@@ -418,6 +468,8 @@ func (h *ProjectHandler) ApproveCollabRequest(c *gin.Context) {
 			statusCode = http.StatusForbidden
 		} else if err.Error() == "collaboration request has already been processed" {
 			statusCode = http.StatusConflict
+		} else if strings.Contains(err.Error(), "visibility must") {
+			statusCode = http.StatusBadRequest
 		}
 		utils.ErrorJSONResponseWithMessage(c, statusCode, err.Error())
 		return

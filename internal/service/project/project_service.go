@@ -33,9 +33,11 @@ type ProjectService interface {
 	UpdateMilestone(userID uuid.UUID, projectID uuid.UUID, milestoneID uuid.UUID, req dto.UpdateMilestoneRequest) error
 	SubmitCollabRequest(applicantID uuid.UUID, req dto.SubmitCollaborationRequest) (*dto.CollaborationRequestItemResponse, error)
 	ListCollabRequests(userID uuid.UUID) ([]dto.CollaborationRequestItemResponse, error)
-	ApproveCollabRequest(requestID, initiatorID uuid.UUID) (*dto.ApproveCollaborationResponse, error)
+	ApproveCollabRequest(requestID, initiatorID uuid.UUID, input dto.ApproveCollaborationRequest) (*dto.ApproveCollaborationResponse, error)
 	RejectCollabRequest(requestID, initiatorID uuid.UUID, reason string) (*dto.RejectCollaborationResponse, error)
 	WithdrawCollabRequest(requestID, applicantID uuid.UUID) error
+	InviteFromDiscussion(userID uuid.UUID, req dto.InviteCollaborationRequest) (*dto.ProjectDetailResponse, error)
+	AddProjectMembers(userID, projectID uuid.UUID, req dto.AddProjectMemberRequest) error
 }
 
 type projectService struct {
@@ -109,6 +111,99 @@ func (s *projectService) CreateFromDiscussion(userID uuid.UUID, discussionID uui
 	return p.ID, nil
 }
 
+func (s *projectService) InviteFromDiscussion(userID uuid.UUID, req dto.InviteCollaborationRequest) (*dto.ProjectDetailResponse, error) {
+	disc, err := s.discRepo.GetByID(req.DiscussionID)
+	if err != nil {
+		return nil, err
+	}
+	if disc == nil {
+		return nil, errors.New("discussion not found")
+	}
+	if disc.UserID != userID {
+		return nil, errors.New("only the discussion owner can invite collaborators")
+	}
+	visibility, err := normalizeProjectVisibility(req.Visibility)
+	if err != nil {
+		return nil, err
+	}
+	memberIDs := append([]uuid.UUID{}, req.MemberIDs...)
+	if req.InvitedUserID != nil {
+		memberIDs = append(memberIDs, *req.InvitedUserID)
+	}
+	unique := make([]uuid.UUID, 0, len(memberIDs)+1)
+	seen := map[uuid.UUID]bool{userID: true}
+	for _, id := range memberIDs {
+		if id != uuid.Nil && !seen[id] {
+			seen[id] = true
+			unique = append(unique, id)
+		}
+	}
+	if len(unique) == 0 {
+		return nil, errors.New("at least one invited member is required")
+	}
+	title := req.Title
+	if strings.TrimSpace(title) == "" {
+		title = disc.Title
+	}
+	description := req.Description
+	if strings.TrimSpace(description) == "" {
+		description = disc.Description
+	}
+	p := &model.Project{OwnerID: userID, Title: title, Description: description, Category: disc.Category, Status: "IN_PROGRESS", Visibility: visibility, CoverURL: req.CoverURL, Background: req.Background, Objective: req.Objective, ExpectedOutput: req.ExpectedOutput, SourceDiscussionID: &req.DiscussionID}
+	if err := s.projRepo.Create(p); err != nil {
+		return nil, err
+	}
+	if err := s.projRepo.AddMember(&model.ProjectMember{ProjectID: p.ID, UserID: userID, Role: "Initiator", Status: "active"}); err != nil {
+		return nil, err
+	}
+	for _, memberID := range unique {
+		if err := s.projRepo.AddMember(&model.ProjectMember{ProjectID: p.ID, UserID: memberID, Role: "Collaboration Partner", Contribution: req.ProposedContribution, Status: "active"}); err != nil {
+			return nil, err
+		}
+	}
+	if _, err := s.projRepo.CreateCollaborationGroup(p.ID, &req.DiscussionID, append([]uuid.UUID{userID}, unique...), title); err != nil {
+		return nil, err
+	}
+	disc.IsInCollaboration = true
+	if err := s.discRepo.Update(disc); err != nil {
+		return nil, err
+	}
+	return s.GetByID(p.ID)
+}
+
+func (s *projectService) AddProjectMembers(userID, projectID uuid.UUID, req dto.AddProjectMemberRequest) error {
+	p, err := s.projRepo.GetByID(projectID)
+	if err != nil {
+		return err
+	}
+	if p == nil {
+		return errors.New("project not found")
+	}
+	if p.OwnerID != userID {
+		return errors.New("only the project initiator can add members")
+	}
+	ids := append([]uuid.UUID{}, req.MemberIDs...)
+	if req.UserID != nil {
+		ids = append(ids, *req.UserID)
+	}
+	for _, id := range ids {
+		if id == uuid.Nil {
+			continue
+		}
+		if existing, getErr := s.projRepo.GetMember(projectID, id); getErr != nil {
+			return getErr
+		} else if existing == nil {
+			if err := s.projRepo.AddMember(&model.ProjectMember{ProjectID: projectID, UserID: id, Role: "Collaboration Partner", Contribution: req.Contribution, Status: "active"}); err != nil {
+				return err
+			}
+		}
+		if err := s.projRepo.AddGroupMemberForProject(projectID, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *projectService) GetByID(id uuid.UUID) (*dto.ProjectDetailResponse, error) {
 	p, err := s.projRepo.GetByID(id)
 	if err != nil {
@@ -178,14 +273,52 @@ func (s *projectService) Update(userID uuid.UUID, id uuid.UUID, req dto.UpdatePr
 		return errors.New("unauthorized to update this project")
 	}
 
-	p.Title = req.Title
-	p.Description = req.Description
-	p.Category = req.Category
-	p.Status = req.Status
-	p.Needs = req.Needs
-	p.FundingStatus = req.FundingStatus
-	p.Location = req.Location
-	p.Deadline = req.Deadline
+	if strings.TrimSpace(req.Title) != "" {
+		p.Title = req.Title
+	}
+	if strings.TrimSpace(req.Description) != "" {
+		p.Description = req.Description
+	}
+	if strings.TrimSpace(req.Category) != "" {
+		p.Category = req.Category
+	}
+	if strings.TrimSpace(req.Status) != "" {
+		p.Status = normalizeProjectStatus(req.Status)
+	}
+	if strings.TrimSpace(req.Needs) != "" {
+		p.Needs = req.Needs
+	}
+	if strings.TrimSpace(req.FundingStatus) != "" {
+		p.FundingStatus = req.FundingStatus
+	}
+	if strings.TrimSpace(req.Location) != "" {
+		p.Location = req.Location
+	}
+	if req.Deadline != nil {
+		p.Deadline = req.Deadline
+	}
+	if strings.TrimSpace(req.Background) != "" {
+		p.Background = req.Background
+	}
+	if strings.TrimSpace(req.Objective) != "" {
+		p.Objective = req.Objective
+	}
+	if strings.TrimSpace(req.ExpectedOutput) != "" {
+		p.ExpectedOutput = req.ExpectedOutput
+	}
+	if strings.TrimSpace(req.Output) != "" {
+		p.ExpectedOutput = req.Output
+	}
+	if strings.TrimSpace(req.CoverURL) != "" {
+		p.CoverURL = req.CoverURL
+	}
+	if strings.TrimSpace(req.Visibility) != "" {
+		visibility, visibilityErr := normalizeProjectVisibility(req.Visibility)
+		if visibilityErr != nil {
+			return visibilityErr
+		}
+		p.Visibility = visibility
+	}
 	if req.Progress != nil {
 		p.Progress = *req.Progress
 	}
@@ -444,6 +577,19 @@ func (s *projectService) UpdateMilestone(userID uuid.UUID, projectID uuid.UUID, 
 }
 
 func toProjectResponse(p *model.Project) dto.ProjectResponse {
+	members := make([]dto.ProjectMemberResponse, 0, len(p.Members))
+	for _, member := range p.Members {
+		members = append(members, dto.ProjectMemberResponse{
+			ID: member.ID, UserID: member.UserID, FullName: member.User.FullName,
+			Role: member.Role, Status: member.Status, JoinedAt: member.JoinedAt,
+			AvatarURL: member.User.AvatarURL, Contribution: member.Contribution, IsOwner: member.UserID == p.OwnerID,
+		})
+	}
+	initiator := dto.ProjectInitiatorResponse{ID: p.Owner.ID, FullName: p.Owner.FullName, Email: p.Owner.Email, Role: p.Owner.Role, AvatarURL: p.Owner.AvatarURL}
+	var groupChatID *uuid.UUID
+	if p.GroupChat != nil {
+		groupChatID = &p.GroupChat.ID
+	}
 	return dto.ProjectResponse{
 		ID:                 p.ID,
 		Title:              p.Title,
@@ -456,8 +602,49 @@ func toProjectResponse(p *model.Project) dto.ProjectResponse {
 		Deadline:           p.Deadline,
 		Progress:           p.Progress,
 		CreatedAt:          p.CreatedAt,
-		Initiator:          p.Owner.FullName,
+		Background:         p.Background,
+		Objective:          p.Objective,
+		ExpectedOutput:     p.ExpectedOutput,
+		CoverURL:           p.CoverURL,
+		Visibility:         normalizeProjectVisibilityValue(p.Visibility),
+		Initiator:          initiator,
+		InitiatorName:      p.Owner.FullName,
+		InitiatorID:        p.OwnerID,
 		SourceDiscussionID: p.SourceDiscussionID,
+		GroupChatID:        groupChatID,
+		Members:            members,
+		MemberCount:        len(members),
+	}
+}
+
+func normalizeProjectVisibility(value string) (string, error) {
+	value = strings.ToLower(strings.TrimSpace(value))
+	if value == "" || value == "open" || value == "public" {
+		return "open", nil
+	}
+	if value == "private" {
+		return value, nil
+	}
+	return "", errors.New("visibility must be open or private")
+}
+
+func normalizeProjectVisibilityValue(value string) string {
+	result, err := normalizeProjectVisibility(value)
+	if err != nil {
+		return value
+	}
+	return result
+}
+
+func normalizeProjectStatus(value string) string {
+	value = strings.TrimSpace(value)
+	switch strings.ToLower(value) {
+	case "completed", "berhasil berkolaborasi":
+		return "COMPLETED"
+	case "in_progress", "active", "mitra terkonfirmasi", "sedang berjalan":
+		return "IN_PROGRESS"
+	default:
+		return value
 	}
 }
 
@@ -493,6 +680,12 @@ func (s *projectService) SubmitCollabRequest(applicantID uuid.UUID, req dto.Subm
 		}
 		if proj.OwnerID == applicantID {
 			return nil, errors.New("cannot apply for collaboration on your own project")
+		}
+		if strings.EqualFold(normalizeProjectVisibilityValue(proj.Visibility), "private") {
+			return nil, errors.New("private project does not accept public collaboration requests")
+		}
+		if strings.EqualFold(normalizeProjectStatus(proj.Status), "COMPLETED") {
+			return nil, errors.New("completed project does not accept new collaboration requests")
 		}
 		targetOwnerID = proj.OwnerID
 		title = proj.Title
@@ -602,7 +795,7 @@ func (s *projectService) ListCollabRequests(userID uuid.UUID) ([]dto.Collaborati
 	return res, nil
 }
 
-func (s *projectService) ApproveCollabRequest(requestID, initiatorID uuid.UUID) (*dto.ApproveCollaborationResponse, error) {
+func (s *projectService) ApproveCollabRequest(requestID, initiatorID uuid.UUID, input dto.ApproveCollaborationRequest) (*dto.ApproveCollaborationResponse, error) {
 	req, proj, groupChat, err := s.projRepo.ApproveCollabRequest(requestID, initiatorID)
 	if err != nil {
 		return nil, err
@@ -616,12 +809,43 @@ func (s *projectService) ApproveCollabRequest(requestID, initiatorID uuid.UUID) 
 			projectTitle = proj.Title
 		}
 	}
+	if proj != nil {
+		if strings.TrimSpace(input.Title) != "" {
+			proj.Title = input.Title
+		}
+		if strings.TrimSpace(input.Background) != "" {
+			proj.Background = input.Background
+		}
+		if strings.TrimSpace(input.Objective) != "" {
+			proj.Objective = input.Objective
+		}
+		if strings.TrimSpace(input.ExpectedOutput) != "" {
+			proj.ExpectedOutput = input.ExpectedOutput
+		}
+		if strings.TrimSpace(input.CoverURL) != "" {
+			proj.CoverURL = input.CoverURL
+		}
+		if strings.TrimSpace(input.Visibility) != "" {
+			visibility, visibilityErr := normalizeProjectVisibility(input.Visibility)
+			if visibilityErr != nil {
+				return nil, visibilityErr
+			}
+			proj.Visibility = visibility
+		}
+		proj.Status = "IN_PROGRESS"
+		if err := s.projRepo.Update(proj); err != nil {
+			return nil, err
+		}
+		if refreshed, refreshErr := s.projRepo.GetByID(proj.ID); refreshErr == nil && refreshed != nil {
+			proj = refreshed
+		}
+	}
 
 	var groupChatID uuid.UUID
 	if groupChat != nil {
 		groupChatID = groupChat.ID
 	}
-	visibility := "public"
+	visibility := "open"
 	var discussionID *uuid.UUID
 	if req.Discussion != nil {
 		discussionID = &req.Discussion.ID
@@ -665,6 +889,12 @@ func (s *projectService) ApproveCollabRequest(requestID, initiatorID uuid.UUID) 
 			Visibility:   visibility,
 			GroupChatID:  groupChatID,
 		},
+		Project: func() dto.ProjectResponse {
+			if proj == nil {
+				return dto.ProjectResponse{}
+			}
+			return toProjectResponse(proj)
+		}(),
 	}, nil
 }
 

@@ -11,6 +11,7 @@ type GroupChat struct {
 	TopicID         *uuid.UUID        `gorm:"type:uuid;index"`
 	ProjectID       *uuid.UUID        `gorm:"type:uuid;index"`
 	Title           string            `gorm:"type:varchar(255);not null"`
+	Description     string            `gorm:"type:text;default:'';not null"`
 	Badge           string            `gorm:"type:varchar(50);default:'Grup Kolaborasi'"`
 	LastMessage     *string           `gorm:"type:text"`
 	LastMessageTime *time.Time        `gorm:"type:timestamptz"`

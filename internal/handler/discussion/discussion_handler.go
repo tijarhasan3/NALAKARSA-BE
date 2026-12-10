@@ -318,11 +318,15 @@ func (h *DiscussionHandler) Vote(c *gin.Context) {
 
 	disc, err := h.discService.GetByID(discussionID, &userID)
 	if err != nil {
-		utils.JSONResponse(c, http.StatusCreated, "Upvoted successfully", gin.H{"discussion_id": discussionID, "has_upvoted": true}, nil)
+		utils.JSONResponse(c, http.StatusOK, "Upvoted successfully", gin.H{"discussion_id": discussionID, "upvote_count": 0, "has_upvoted": true}, nil)
 		return
 	}
 
-	utils.JSONResponse(c, http.StatusCreated, "Upvoted successfully", disc, nil)
+	utils.JSONResponse(c, http.StatusOK, "Upvoted successfully", gin.H{
+		"discussion_id": discussionID,
+		"upvote_count":  disc.UpvoteCount,
+		"has_upvoted":   true,
+	}, nil)
 }
 
 func (h *DiscussionHandler) Unvote(c *gin.Context) {
@@ -353,11 +357,15 @@ func (h *DiscussionHandler) Unvote(c *gin.Context) {
 
 	disc, err := h.discService.GetByID(discussionID, &userID)
 	if err != nil {
-		utils.JSONResponse(c, http.StatusOK, "Upvote removed successfully", gin.H{"discussion_id": discussionID, "has_upvoted": false}, nil)
+		utils.JSONResponse(c, http.StatusOK, "Upvote removed successfully", gin.H{"discussion_id": discussionID, "upvote_count": 0, "has_upvoted": false}, nil)
 		return
 	}
 
-	utils.JSONResponse(c, http.StatusOK, "Upvote removed successfully", disc, nil)
+	utils.JSONResponse(c, http.StatusOK, "Upvote removed successfully", gin.H{
+		"discussion_id": discussionID,
+		"upvote_count":  disc.UpvoteCount,
+		"has_upvoted":   false,
+	}, nil)
 }
 
 func (h *DiscussionHandler) MarkCollaboration(c *gin.Context) {
